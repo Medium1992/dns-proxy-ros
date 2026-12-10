@@ -100,7 +100,6 @@ jobs:
         with:
           driver: docker-container
           driver-opts: |
-            image=moby/buildkit:master
             network=host
 
       - name: Login to GitHub Container Registry
@@ -134,6 +133,17 @@ jobs:
             ghcr.io/medium1992/dns-proxy-ros:latest
             medium1992/dns-proxy-ros:${{ env.dnsproxy }}
             medium1992/dns-proxy-ros:latest
+
+      # Images are already published at this point. Record the version now, so a
+      # Telegram outage does not make every nightly run rebuild and re-push.
+      - name: Commit and push VERSIONS
+        if: steps.check_versions.outputs.build_needed == 'true'
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          git add VERSIONS
+          git commit -m "Auto-update: VERSIONS" || exit 0
+          git push
 
       - name: Publish container archives to Telegram
         if: steps.check_versions.outputs.build_needed == 'true'
@@ -188,7 +198,10 @@ jobs:
             local file="telegram-images/dns-proxy-ros-${name}-${dnsproxy}.tar.gz"
 
             retry docker pull --platform "${platform}" "${image}"
-            docker save "${image}" | gzip -9 > "${file}"
+            # Docker 29 on the runner uses the containerd image store: a plain
+            # `docker save` exports the whole multi-arch index and fails on the
+            # platforms that were never pulled. Save just the one we pulled.
+            docker save --platform "${platform}" "${image}" | gzip -9 > "${file}"
             docker image rm "${image}" || true
           }
 
@@ -224,15 +237,6 @@ jobs:
             "${thread_form_args[@]}" \
             -F "document=@telegram-images/sha256sums.txt" \
             -F "caption=sha256sums.txt"
-
-      - name: Commit and push VERSIONS
-        if: steps.check_versions.outputs.build_needed == 'true'
-        run: |
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          git add VERSIONS
-          git commit -m "Auto-update: VERSIONS" || exit 0
-          git push
 
       - name: Log in to GHCR with crane
         if: steps.check_versions.outputs.build_needed == 'true'
